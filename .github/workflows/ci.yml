@@ -1,0 +1,408 @@
+name: ci
+
+# When it runs (user, 2026-11-26, "Tiered + skip drafts"; docs/architecture/physical.md, "CI"):
+# - pull requests once they are ready for review (a draft runs nothing: every job is skipped), and every push to one after that;
+# - the heavy jobs (docker-build, compose-smoke, e2e) only for pull requests into main, pushes to main, and a manual run with
+#   full=true; pull requests into a spec branch run the light jobs, and the phase gate's local `make pre-pr` builds the images;
+# - pushes to main only: a merge into a spec branch already ran its checks on the pull request;
+# - manual runs (deploy/gh/pr-ci.sh) for a hand-off while the pull request is still a draft.
+# A job skipped by its `if:` reports success, so the required checks pass where a tier skips them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Also run the heavy jobs (docker-build, compose-smoke, e2e)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.14"
+
+jobs:
+  workflows-lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # ci-consistency.py checks the whole history for committed env files
+      - name: actionlint (pinned image, same version as the Makefile and the dev container)
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+      - name: CI consistency (pinned versions, required checks)
+        run: python3 deploy/ci-consistency.py
+
+  changes:
+    # Planning-only pull requests (openspec/WORKFLOW.md, "Plans reach `main`"; user, 2026-11-23) skip the build and test jobs
+    # that `need` this one: a job skipped by its `if:` reports success, so their required checks pass. This job is required
+    # itself, so a failure here blocks the merge instead of skipping everything. Pushes and manual runs always run everything.
+    # It also decides the tier: `heavy` is true for pull requests into main, pushes and full manual runs (see `on:`).
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    outputs:
+      planning_only: ${{ steps.decide.outputs.planning_only }}
+      heavy: ${{ steps.decide.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: decide
+        name: Planning files only? (deploy/planning-only.py)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          FULL: ${{ inputs.full }}
+        run: |
+          set -euo pipefail  # a failing git diff fails this required job instead of feeding an empty list
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            only=$(git diff --no-renames --name-only "$BASE...$HEAD" | python3 -I deploy/planning-only.py)
+          else
+            only=false
+          fi
+          echo "planning_only=$only" >> "$GITHUB_OUTPUT"
+          echo "Informational: planning-only pull request = $only (build and test jobs skip when true)" >> "$GITHUB_STEP_SUMMARY"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) if [ "$BASE_REF" = "main" ]; then heavy=true; else heavy=false; fi ;;
+            workflow_dispatch) if [ "$FULL" = "true" ]; then heavy=true; else heavy=false; fi ;;
+            *) heavy=true ;;
+          esac
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "Informational: heavy jobs (docker-build, compose-smoke, e2e) run = $heavy" >> "$GITHUB_STEP_SUMMARY"
+
+  py-lint:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.8" # same uv as deploy/py.Dockerfile (ci-consistency.py checks it)
+          enable-cache: true
+          python-version: "3.14"
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+
+  py-test:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: voiceintake
+          POSTGRES_PASSWORD: voiceintake
+          POSTGRES_DB: voiceintake
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U voiceintake"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VI_TEST_DATABASE_URL: postgresql+psycopg://voiceintake:voiceintake@localhost:5432/voiceintake
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.8" # same uv as deploy/py.Dockerfile (ci-consistency.py checks it)
+          enable-cache: true
+          python-version: "3.14"
+      - run: uv sync --locked
+      - name: Tests with coverage
+        run: uv run pytest --cov=voiceintake --cov-report=xml --cov-report=term
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-py
+          path: coverage.xml
+          if-no-files-found: error
+      - name: Changed-line coverage (diff-cover, 95 %)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" || true
+          uv run diff-cover coverage.xml \
+            --compare-branch="origin/${BASE_REF}" \
+            --fail-under=95 \
+            --markdown-report diff-cover.md
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Total coverage
+        if: always()
+        run: |
+          if [ ! -f coverage.xml ]; then echo "no coverage.xml"; exit 0; fi
+          total=$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          rate = float(ET.parse("coverage.xml").getroot().get("line-rate", "0"))
+          print(f"{rate * 100:.2f}")
+          PY
+          )
+          echo "Total coverage (voiceintake): ${total}%" >> "$GITHUB_STEP_SUMMARY"
+          echo "total_coverage=${total}"
+
+  ui-lint:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.8" # same uv as deploy/py.Dockerfile (ci-consistency.py checks it)
+          enable-cache: true
+          python-version: "3.14"
+      - run: uv sync --locked
+        working-directory: .
+      - name: OpenAPI export and generated client match the committed files (make openapi-check)
+        shell: bash
+        working-directory: .
+        run: make openapi-check
+      - name: Dependency licences are AGPL-3.0 compatible (make license-check; task 10.7)
+        shell: bash
+        working-directory: .
+        run: make license-check
+      - name: Every hand-written code file carries the SPDX header (make spdx-check; task 10.9)
+        shell: bash
+        working-directory: .
+        run: make spdx-check
+
+  ui-test:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run test:ci
+
+  ui-build:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  docker-build:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true' && needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the comparison-image step diffs against the PR base or the push's previous head
+      - id: compare
+        name: Comparison image needed? (compare or stt code, deploy/compare.Dockerfile, pyproject.toml or uv.lock changed)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            range="$BASE...$HEAD"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          else
+            range=""
+          fi
+          if [ -z "$range" ]; then
+            build=true
+          elif [ -n "$(git diff --no-renames --name-only "$range" -- src/voiceintake/compare src/voiceintake/stt deploy/compare.Dockerfile pyproject.toml uv.lock)" ]; then
+            build=true
+          else
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Free runner disk space (the worker image carries a 2.7 GB model, the comparison image is several GB)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/py.Dockerfile
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-py:ci
+          push: false
+          cache-from: type=gha,scope=vi-py
+          cache-to: type=gha,scope=vi-py,mode=max
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/py.Dockerfile
+          target: worker # the speech model is fetched and pinned in the image; its layers have their own cache scope
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-worker:ci
+          push: false
+          cache-from: type=gha,scope=vi-worker
+          cache-to: type=gha,scope=vi-worker,mode=max
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/ui.Dockerfile
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-ui:ci
+          push: false
+          cache-from: type=gha,scope=vi-ui
+          cache-to: type=gha,scope=vi-ui,mode=max
+      - uses: docker/build-push-action@v7
+        if: steps.compare.outputs.build == 'true'
+        with:
+          context: .
+          file: deploy/compare.Dockerfile
+          pull: true
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-compare:ci
+          push: false
+          cache-from: type=gha,scope=vi-compare
+          cache-to: type=gha,scope=vi-compare,mode=max
+
+  compose-smoke:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true' && needs.changes.outputs.heavy == 'true'
+    # D19 / task 1.2: cold start, health, restart keeps DB state. Needs the built images, so it builds them here (buildx cache shared
+    # with docker-build). Not run on the weekly schedule; it is a build-and-test job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free runner disk space (the worker image carries a 2.7 GB model, held in the build cache and the image store)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: docker/setup-buildx-action@v4
+      - name: Worker image layers from the docker-build cache (the model download is not repeated)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/py.Dockerfile
+          target: worker
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-worker:ci
+          push: false
+          cache-from: type=gha,scope=vi-worker
+      # No .env step: the script runs as the throwaway project voiceintake-smoke and generates its own (round 12 Q3).
+      - name: Cold start, health checks, restart keeps state
+        run: bash deploy/compose-smoke.sh
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.planning_only != 'true' && needs.changes.outputs.heavy == 'true'
+    # D19 / tasks 10.1 and 10.2: the in-process end-to-end script, then `make fresh-run` (deploy/fresh-run.sh, the same script
+    # as the local gate): a throwaway Compose project voiceintake-fresh from scratch, the committed recordings backfilled and
+    # transferred (one duplicate, three copies), transcribed by the real model (baked into the worker image) and tagged by the
+    # fake LLM, with the live suite, Playwright and the real-speech specs run against it. Also workflow_dispatch (see `on:`).
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Shared runners are slower and noisier than the user's host: the RTF < 1 requirement is checked there (default 1.0);
+      # here a real-time factor up to 3 passes, and rtf must still equal processing_s / duration_s.
+      VI_LIVE_MAX_RTF: "3.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.8" # same uv as deploy/py.Dockerfile (ci-consistency.py checks it)
+          enable-cache: true
+          python-version: "3.14"
+      - run: uv sync --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install UI dependencies and the bundled Chromium
+        working-directory: ui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: End-to-end script (fake device, STT and LLM; no Docker)
+        run: make test-e2e
+      - name: Free runner disk space (the worker image carries a 2.7 GB model, held in the build cache and the image store)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: docker/setup-buildx-action@v4
+      - name: Worker image layers from the docker-build cache (the model download is not repeated)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/py.Dockerfile
+          target: worker
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-worker:ci
+          push: false
+          cache-from: type=gha,scope=vi-worker
+      - name: Fresh run, make fresh-run (empty stack, backfill, transfer, real STT, fake LLM, live suite, Playwright, real-speech specs)
+        env:
+          PW_CHANNEL: ""
+        run: make fresh-run
+      - name: UAT walkthrough on its own throwaway stack (make walkthrough; fake STT and LLM, no model)
+        env:
+          PW_CHANNEL: ""
+        run: make walkthrough
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-diagnostics
+          path: |
+            .throwaway/fresh-diagnostics-voiceintake-fresh
+            ui/node_modules/.tmp/e2e-results
+            ui/node_modules/.tmp/walkthrough-results
+            ui/node_modules/.tmp/fresh-results
+          include-hidden-files: true
+          if-no-files-found: ignore
+      - name: Remove the throwaway stack (a no-op after a clean fresh run)
+        if: always()
+        run: bash deploy/throwaway-stack.sh -p voiceintake-fresh down

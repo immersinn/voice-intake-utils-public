@@ -1,0 +1,14 @@
+# Template: deploy/install-host.sh fills in the mount path placeholder and writes this to ~/.config/systemd/user/
+# Fires voiceintake-transfer.service while the recorder's mount directory exists (design D3).
+# Watches the mount directory, not REC_FILE: inotify does not report mounts, so REC_FILE (which appears only through the
+# vfat mount) would never trigger; udisks creates the directory first, and the service waits for REC_FILE.
+[Unit]
+Description=VoiceIntake: recorder plugged in (@MOUNT@ exists; inotify misses mounts, so not REC_FILE)
+
+[Path]
+# A path with spaces is fine here: systemd takes the rest of the line as one path.
+PathExists=@MOUNT@
+Unit=voiceintake-transfer.service
+
+[Install]
+WantedBy=default.target

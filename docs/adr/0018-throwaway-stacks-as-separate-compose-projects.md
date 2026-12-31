@@ -1,0 +1,14 @@
+# ADR-0018: Throwaway stacks are separate Compose projects of the same file
+
+- Status: Accepted (2026-11-21; confirmed by the user 2026-11-22, round 12 Q3 (a)) · Supersedes: — · Change: add-voiceintake-initial-scope · Round: 12 Q3
+- Context: Live checks, the CI `e2e` job, the smoke test and the UAT walkthrough need a running stack with disposable data. `deploy/compose.yaml` was fixed to the repo's `raw-data/`, `transcriptions/` and `logs/`, to ports 5432, 8000, 8080 and others, to the real `.env` and to the named volumes of project `voiceintake`. `make compose-smoke` therefore needed the real `.env`, collided with a running stack and ended in `down -v` of the live database volume.
+- Decision: A throwaway stack is the same `deploy/compose.yaml` run as a different project (`-p`), driven by `deploy/throwaway-stack.sh`. The file gains `VI_*` interpolation variables (data root, env file, model cache, image tags, published ports) whose defaults render the live stack unchanged, and `deploy/compose.throwaway.yaml` mounts a fixtures folder. The script refuses the project name `voiceintake`, shifts ports (default +10000; `voiceintake-smoke` +11000, `voiceintake-walk` +12000, `voiceintake-fresh` +13000 for `make fresh-run` locally and in CI, ADR-0020; every published port stays below the kernel's ephemeral range, which `up` checks, after +30000 lost port 38080 to an outgoing connection in CI on 2026-11-23), keeps all state under `.throwaway/<project>/` with a generated `.env` and a fake recorder, tags its own images, and shares one model cache (`.throwaway/model-cache`, filled by `fetch-model` from the live volume mounted read-only, or by `actions/cache`). `make compose-smoke` always uses its own project and no longer reads `.env`. The live suite and Playwright follow a stack through `VI_LIVE_*` and `E2E_BASE_URL`, set by `eval "$(deploy/throwaway-stack.sh env)"`.
+- Consequences:
+  - `make compose-smoke` (a gate of ADR-0010) now runs as its own throwaway project; the gate itself is unchanged.
+  - A throwaway and the live stack run side by side and the live data is out of reach by construction; smoke and e2e are safe to run on the developer host.
+  - One Compose file to maintain; every new host path or port in it must use a `VI_*` variable or a throwaway stack would reach the live one.
+  - The shared model cache is the one thing a throwaway can read from the live stack, and only read-only.
+  - A throwaway stack's volumes and images are removed by its own `down`, which cannot name the live project.
+- Alternatives considered:
+  - Throwaway targets that need the live stack stopped and reuse project `voiceintake` with another data root: the live volumes would still be one typo from `down -v`, and the stack could not stay up during testing.
+  - A separate Compose file for tests: two files drift apart, and the tests would not exercise the file that runs live.

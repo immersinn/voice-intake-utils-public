@@ -1,0 +1,39 @@
+schema: spec-driven
+
+context: |
+  Project: VoiceIntake - local single-user pipeline that ingests voice notes from a Sony IC RECORDER
+  (vfat, mounted at /run/media/immersinn/IC RECORDER; recordings under REC_FILE/**; archive to top-level ARCHIVE/),
+  transcribes them locally, classifies them into "boxes" (categories) with an LLM, and supports human review.
+  Phases: 1 transfer, 2 transcription, 3A automated tagging, 3B human-in-the-loop review, plus a status/admin UI.
+  Stack: Docker Compose (PostgreSQL, Python API/worker, React+Tailwind UI, Jaeger/OTel Collector);
+  Python 3.14 (fallback 3.13 if a dependency blocks), FastAPI, SQLAlchemy+Alembic,
+  LangChain (`langchain-anthropic`) only, never the Anthropic SDK directly (ADR-0014; model swappable),
+  Parakeet-TDT 0.6B v3 via sherpa-onnx for local CPU STT; OpenTelemetry (JSONL first, then Jaeger); OpenSpec for planning.
+  Constraints: host is CPU-only (14 cores, 37 GB RAM); never delete files on the recorder (flat ARCHIVE/<recording_id>.ext);
+  ignore REC_FILE/RADIO01; files are named <recording_id>.<ext> in raw-data/, ARCHIVE/ and transcriptions/;
+  there is NO "other"/fallback category; categories have a UUID + editable name (no slug), versioned in the DB.
+
+rules:
+  specs:
+    - Run the `test-planning` skill on every new or changed requirement; each gets positive and negative `#### Scenario:` blocks (invalid input, conflicts, failures, refusals), plus the edge cases and interactions the skill's lenses turn up. Tooling that decides something (a safety guard, a CI or licence gate, a consistency check, a preflight) counts as behaviour; its negative scenarios include bypasses (another spelling, port, case, a rename, a nested copy, a symlink). Skip only doc-only changes and tooling that decides nothing, and say so.
+  tasks:
+    - Every behaviour task has a matching test task at a named level (unit, API, UI (Vitest), live suite, Playwright e2e, or UAT walkthrough); list the human-only UAT judgement calls separately.
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours

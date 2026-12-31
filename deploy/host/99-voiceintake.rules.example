@@ -1,0 +1,12 @@
+# Fallback only: use this if the .path unit proves flaky (design D3, "Alternatives considered").
+# Not installed by deploy/install-host.sh. Everything below is commented out on purpose.
+#
+# It fires on device add, before udisks has mounted the volume, so voiceintake-transfer.service would have to
+# wait for the mount point first. Adjust the label if DEVICE_LABEL differs, then, as root:
+#   cp deploy/host/99-voiceintake.rules.example /etc/udev/rules.d/99-voiceintake.rules
+#   udevadm control --reload && udevadm trigger --subsystem-match=block --action=add
+#
+# SYSTEMD_USER_WANTS starts the unit in the user manager of the seat owner; the unit must be installed there. Its
+# ExecStart already waits (up to 30 s) until "$VI_MOUNT/REC_FILE" exists before calling `vi transfer`.
+#
+# ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="IC RECORDER", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}="voiceintake-transfer.service"

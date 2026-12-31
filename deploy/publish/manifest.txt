@@ -1,0 +1,79 @@
+# What the public snapshot holds (openspec change publish-public-snapshot, design D1; docs/runbook.md, "Public snapshot").
+#
+# One pattern per line: `path` or glob to include, `!` to exclude. `*` stays inside a folder, `**` crosses folders. Excludes
+# win over includes, whatever the order. A file no pattern includes stays private. A pattern that matches nothing fails the build.
+# ANYTHING MERGED TO main THAT MATCHES AN INCLUDE BECOMES PUBLIC.
+
+# Code, tests and tooling
+src/**
+tests/**
+ui/**
+deploy/**
+security/**
+Makefile
+alembic.ini
+pyproject.toml
+uv.lock
+renovate.json
+
+# Configuration (no secrets: .env is never tracked)
+.devcontainer/**
+.github/**
+.dockerignore
+.env.example
+.gitignore
+.gitleaks.toml
+.node-version
+.pre-commit-config.yaml
+.python-version
+.semgrepignore
+.trivyignore.yaml
+
+# Documentation, licence, and how the project is built
+README.md
+LICENSE
+NOTICE
+AGENTS.md
+CLAUDE.md
+docs/**
+.claude/**
+
+# Planning: how work is planned, the current specs, and each change's own plan. Named one by one, so that a new kind of planning
+# file stays private until someone adds it here. Private: question rounds, retros, review records, handoffs, phase and UAT
+# plans, start prompts and the backlog.
+openspec/CLAUDE.md
+openspec/WORKFLOW.md
+openspec/config.yaml
+openspec/specs/**
+openspec/changes/*/.openspec.yaml
+openspec/changes/archive/*/.openspec.yaml
+openspec/changes/*/README.md
+openspec/changes/archive/*/README.md
+openspec/changes/*/proposal.md
+openspec/changes/archive/*/proposal.md
+openspec/changes/*/design.md
+openspec/changes/archive/*/design.md
+openspec/changes/*/tasks.md
+openspec/changes/archive/*/tasks.md
+openspec/changes/*/specs/**
+openspec/changes/archive/*/specs/**
+# Figures only, no note text (docs/evaluations/ links to it).
+openspec/changes/archive/2026-12-12-compare-transcription-models/results/**
+
+# Data folders: placeholders and the invented example manifest only
+raw-data/.gitkeep
+raw-data/manifest.example.csv
+transcriptions/.gitkeep
+logs/**/.gitkeep
+backups/.gitkeep
+comparisons/.gitkeep
+
+# --- never published ---
+# The owner's own voice notes.
+!tests/fixtures/audio/**
+# Their names, times, sizes and hashes: what the private manifest holds.
+!tests/fixtures/README.md
+# Whatever the includes above say: they quote the owner, real transcripts or account details.
+!openspec/changes/**/questions/**
+!openspec/changes/**/reviews/**
+!openspec/changes/**/start-prompts/**

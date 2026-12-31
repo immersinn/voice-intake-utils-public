@@ -1,0 +1,74 @@
+name: publish-public
+
+# Publishes a snapshot of `main` to the public repository (docs/runbook.md, "Public snapshot"). Started by hand it is a dry run
+# unless `publish` is ticked. A merge to main publishes only while the repository variable PUBLISH_ON_MERGE is `true`.
+# The job runs only in the private repository. GitHub Actions is off in the public one, where this file is published too.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push the snapshot to the public repository (otherwise a dry run)"
+        type: boolean
+        default: false
+
+concurrency:
+  # a dry run never takes the place of a waiting publish
+  group: publish-public${{ github.event_name == 'workflow_dispatch' && !inputs.publish && '-dry-run' || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-public:
+    if: github.repository == 'immersinn/voice-intake-utils' && (github.event_name == 'workflow_dispatch' || vars.PUBLISH_ON_MERGE == 'true')
+    environment: public-publish # holds the deploy key; GitHub lets only runs on main use it, so a dry run needs main too
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install gitleaks (pinned, checksum verified)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks-bin" && cd "$RUNNER_TEMP/gitleaks-bin"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -fsSLO "${base}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          sha256sum --check --ignore-missing "gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks
+          rm -f ./*.tar.gz ./*.txt
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+      - name: Build the snapshot and scan it for secrets
+        run: deploy/publish/check-snapshot.sh "$RUNNER_TEMP/snapshot" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: public-snapshot
+          path: ${{ runner.temp }}/snapshot/
+          include-hidden-files: true
+          retention-days: 14
+      - name: Only the current head of main is published
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::publish only from main, not $GITHUB_REF"; exit 1; }
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [ "$head" = "$GITHUB_SHA" ] || { echo "::error::$GITHUB_SHA is no longer the head of main"; exit 1; }
+      - name: Push to the public repository
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.PUBLIC_REPO_DEPLOY_KEY }}
+          PUBLIC_REPO: ${{ vars.PUBLIC_REPO }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/deploy-key"
+          hosts="$RUNNER_TEMP/known-hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
+          deploy/publish/push-snapshot.sh "$RUNNER_TEMP/snapshot/tree" "$GITHUB_SHA" "$PUBLIC_REPO"

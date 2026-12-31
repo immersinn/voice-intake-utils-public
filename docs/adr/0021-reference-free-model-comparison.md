@@ -1,0 +1,15 @@
+# ADR-0021: Reference-free model comparison by multi-model agreement and adjudication
+
+- Status: Accepted (2026-12-07) · Supersedes: — · Change: compare-transcription-models (design D1, D3, D7 to D11, D16; rows 82 to 87)
+- Context: The pipeline transcribes with Parakeet-TDT 0.6B v3 (ADR-0006) and ADR-0009 left the comparison with other engines to a benchmark change. No reference transcripts exist for the user's recordings, so a word error rate against a reference cannot be computed, and writing references by hand for a sample is the cost the user wanted to avoid. The comparison must still give a defensible answer to "would another model transcribe these notes better?" without touching the live pipeline.
+- Decision: `vi compare` is an offline tool outside the pipeline. It compares the candidates on the baseline's own cut list (D3), so every hypothesis covers the same audio, and aligns all hypotheses (D7). It finds the discrepancy spans where the models differ (D8) and computes reference-free metrics, among them a leave-one-out majority disagreement in which each model family has one vote (D9). The spans that matter are graded by an agent under blind, shuffled labels and then adjudicated by the user (D10). The decision rule recommends the model with the fewest `meaning` errors per 1,000 words, with no margin over the baseline; 95 % bootstrap intervals over recordings, seeded from the run id, are shown next to it as information (D11). Tag agreement with the user's reviewed category and the production pipeline signals are shown as information only and never change the rule (D16, row 82). The text-free aggregate report is committed; everything with transcript text stays in the git-ignored `comparisons/` folder.
+- Consequences:
+  - An error that every model makes the same way is invisible to every metric; the report states this blind spot.
+  - The candidates see the baseline's cuts, and the baseline's cut context is the only context they get; the report carries that caveat and the count of chunks the baseline dropped as empty.
+  - The review effort grows with the sample (the number of discrepancy spans), and the agent's grades are only as good as the user's spot checks; the report shows the agent-user agreement.
+  - The tool is reusable after a switch: a later model or a new baseline is a new run with the same commands.
+  - Adopting a model is not part of this change. It is a separate change that re-transcribes and re-tags the recordings and must supersede ADR-0009.
+- Alternatives considered:
+  - Hand-written reference transcripts for a sample: a true WER, but it costs the user hours of typing for every comparison.
+  - Comparing the models only by pairwise disagreement or an LLM judge, without a human: cheap, but a model that is consistently wrong in the same way as its peers looks good, and nothing is checked against the user's ears.
+  - A decision margin or a score that blends tag agreement and runtime: it hides the trade-off; the rule stays one number with its noise beside it.

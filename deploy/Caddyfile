@@ -1,0 +1,29 @@
+:8080 {
+	root * /srv
+	encode gzip
+
+	# DNS-rebinding defence (security F1): only the loopback names are served; any port. Caddy's `host` matcher ignores
+	# the port. The API repeats the check in its own middleware (API_ALLOWED_HOSTS).
+	@badhost not host 127.0.0.1 localhost
+	handle @badhost {
+		respond "Forbidden" 403
+	}
+
+	# Security headers (F8). The built UI has no inline script or style, so `'self'` is enough; connect-src covers /api,
+	# media-src the audio endpoint. Links (for example to Jaeger) are navigation, not subject to CSP.
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

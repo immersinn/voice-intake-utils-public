@@ -1,0 +1,40 @@
+name: stt-real
+
+# One real speech-model run (design D19, task 6.6). Manual dispatch only: never push, pull_request or schedule, and never a
+# required check (deploy/ci-consistency.py enforces both). Fetches the pinned ~2.6 GB model on a cache miss.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: stt-real-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.14"
+
+jobs:
+  stt-real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VI_STT_CACHE: ${{ github.workspace }}/.stt-cache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.8" # same uv as deploy/py.Dockerfile (ci-consistency.py checks it)
+          enable-cache: true
+          python-version: "3.14"
+      - run: uv sync --locked
+      - name: Model cache (keyed on a hash of deploy/model-pins.json, so a new pin is a new key)
+        uses: actions/cache@v6
+        with:
+          path: .stt-cache
+          key: stt-model-${{ hashFiles('deploy/model-pins.json') }}
+      - name: Fetch the pinned model (verifies sizes and sha256; a no-op when the cache is complete)
+        run: python3 -I deploy/fetch-model.py --pins deploy/model-pins.json --dest .stt-cache/fluid-speech-pro
+      - name: Real Fluid Speech Pro run (slow tests)
+        run: make test-slow

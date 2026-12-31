@@ -1,0 +1,311 @@
+name: security
+
+# When it runs: as ci.yml (see its `on:` comment). Draft pull requests run nothing; trivy-image is a heavy job (pull requests into
+# main, pushes to main, the weekly schedule, a manual run with full=true); secrets, semgrep and trivy-fs run on every ready PR.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: "0 6 * * 2"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Also run the heavy job (trivy-image)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks (pinned, checksum verified)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks-bin" && cd "$RUNNER_TEMP/gitleaks-bin"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -fsSLO "${base}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          sha256sum --check --ignore-missing "gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks
+          rm -f ./*.tar.gz ./*.txt
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+      - name: gitleaks over the full history
+        run: gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 .
+      # What a merge would make public (ADR-0023). This job also runs for planning-only pull requests, whose files are published.
+      - name: The public snapshot builds and holds no secrets
+        run: deploy/publish/check-snapshot.sh "$RUNNER_TEMP/snapshot" "$GITHUB_SHA"
+
+  semgrep:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.185.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: >-
+          semgrep scan
+          --config p/python --config p/typescript --config p/react --config p/owasp-top-ten
+          --metrics=off --error --severity ERROR
+
+  trivy-fs:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          format: table
+
+  trivy-image:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'main') ||
+      github.event_name == 'push' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.full)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the comparison-image step diffs against the PR base or the push's previous head
+      - id: compare
+        name: Comparison image needed? (compare or stt code, deploy/compare.Dockerfile, pyproject.toml or uv.lock changed)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Always on the weekly schedule and on manual dispatch.
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            range="$BASE...$HEAD"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          else
+            range=""
+          fi
+          if [ -z "$range" ]; then
+            build=true
+          elif [ -n "$(git diff --no-renames --name-only "$range" -- src/voiceintake/compare src/voiceintake/stt deploy/compare.Dockerfile pyproject.toml uv.lock)" ]; then
+            build=true
+          else
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Free runner disk space (the worker image carries a 2.7 GB model, the comparison image is several GB)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/py.Dockerfile
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-py:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=vi-py
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/py.Dockerfile
+          target: worker
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-worker:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=vi-worker
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/ui.Dockerfile
+          pull: true
+          build-args: OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-ui:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=vi-ui
+      - uses: docker/build-push-action@v7
+        if: steps.compare.outputs.build == 'true'
+        with:
+          context: .
+          file: deploy/compare.Dockerfile
+          pull: true
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            OS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          tags: vi-compare:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=vi-compare
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: vi-py:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: vi-worker:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: vi-ui:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+      - uses: aquasecurity/trivy-action@v0.36.0
+        if: steps.compare.outputs.build == 'true'
+        with:
+          version: v0.76.2
+          image-ref: vi-compare:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+      # Licences of the packages inside the images (`make license-check-image`, which `make pre-pr` runs; the
+      # platform-runtime spec: vi-worker is licence-checked as well as vi-py and vi-ui). Blocking, like the scans above.
+      - name: Image licences are AGPL-3.0 compatible (vi-py, vi-worker, vi-ui)
+        run: python3 deploy/license-check.py --image vi-py:ci --image vi-worker:ci --image vi-ui:ci
+      - name: Comparison image licences are AGPL-3.0 compatible
+        if: steps.compare.outputs.build == 'true'
+        run: python3 deploy/license-check.py --image vi-compare:ci
+
+      # Round 6 Q1 (c): the blocking steps above filter CVEs without an upstream fix. On the weekly schedule and on
+      # manual dispatch, list what that filter hid (the accepted entries in .trivyignore.yaml stay hidden). exit-code 0:
+      # these steps cannot fail the job, so the required check is unaffected.
+      - uses: aquasecurity/trivy-action@v0.36.0
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        with:
+          version: v0.76.2
+          image-ref: vi-py:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          format: table
+          output: unfixed-py.txt
+      - uses: aquasecurity/trivy-action@v0.36.0
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        with:
+          version: v0.76.2
+          image-ref: vi-worker:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          format: table
+          output: unfixed-worker.txt
+      - uses: aquasecurity/trivy-action@v0.36.0
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        with:
+          version: v0.76.2
+          image-ref: vi-ui:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          format: table
+          output: unfixed-ui.txt
+      - uses: aquasecurity/trivy-action@v0.36.0
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.compare.outputs.build == 'true'
+        with:
+          version: v0.76.2
+          image-ref: vi-compare:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          format: table
+          output: unfixed-compare.txt
+      - name: Findings hidden by --ignore-unfixed (informational)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          {
+            echo "## Image findings hidden by \`--ignore-unfixed\` (informational)"
+            echo
+            echo "HIGH/CRITICAL findings in the images that have no upstream fix. Accepted entries from \`.trivyignore.yaml\` are not listed."
+            for f in unfixed-py.txt unfixed-worker.txt unfixed-ui.txt unfixed-compare.txt; do
+              echo
+              echo "<details><summary>${f%.txt}</summary>"
+              echo
+              echo '```'
+              cat "$f"
+              echo '```'
+              echo
+              echo "</details>"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-on-schedule:
+    needs: [secrets, semgrep, trivy-fs, trivy-image]
+    if: ${{ always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const date = new Date().toISOString().slice(0, 10);
+            const title = `Weekly security scan failed ${date}`;
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const needs = ${{ toJSON(needs) }};
+            const lines = Object.entries(needs).map(([k, v]) => `- ${k}: ${v.result}`);
+            const body = `The scheduled security workflow failed.\n\n${lines.join('\n')}\n\nRun: ${run}\n\nFindings are in each job's log and summary. Fix them or record an accepted finding in the tool's ignore file (see security/README.md).`;
+            const { owner, repo } = context.repo;
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', per_page: 100,
+            });
+            const existing = open.find(i => !i.pull_request && i.title.startsWith('Weekly security scan failed'));
+            if (existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `${date}: still failing.\n\n${body}` });
+            } else {
+              await github.rest.issues.create({ owner, repo, title, body });
+            }

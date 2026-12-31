@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Native git pre-push hook, installed by `make hooks` as .git/hooks/pre-push.
+# Refuses to push to `main` or to any `spec/<change>` integration branch (both only move through
+# merged pull requests), including pushes of several refspecs at once, `HEAD:spec/...` pushes and
+# branch deletions. GitHub-side protection needs Pro or a public repository; this is the local guard.
+# Deliberate, explained exception: ALLOW_MAIN_PUSH=1 git push ...
+set -euo pipefail
+
+is_protected() {
+  case "$1" in
+    refs/heads/main|refs/heads/spec/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+blocked=""
+if [ ! -t 0 ]; then
+  # git feeds one line per refspec: <local ref> <local sha> <remote ref> <remote sha>
+  while read -r _local_ref _local_sha remote_ref _remote_sha; do
+    [ -n "${remote_ref:-}" ] || continue
+    if is_protected "$remote_ref"; then blocked="$blocked ${remote_ref#refs/heads/}"; fi
+  done
+fi
+# Manual invocation (tests): PRE_PUSH_REMOTE_REF=refs/heads/main deploy/git-hooks/pre-push
+if [ -n "${PRE_PUSH_REMOTE_REF:-}" ] && is_protected "$PRE_PUSH_REMOTE_REF"; then
+  blocked="$blocked ${PRE_PUSH_REMOTE_REF#refs/heads/}"
+fi
+
+if [ -n "$blocked" ] && [ "${ALLOW_MAIN_PUSH:-}" != "1" ]; then
+  echo "error: direct pushes to${blocked} are not allowed; open a pull request (AGENTS.md)." >&2
+  echo "       deliberate exception: ALLOW_MAIN_PUSH=1 git push ..." >&2
+  exit 1
+fi

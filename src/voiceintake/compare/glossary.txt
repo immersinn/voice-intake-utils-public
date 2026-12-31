@@ -1,0 +1,37 @@
+# Project glossary: spans containing these terms are tagged domain_term (design D8). One term per line.
+# Source: round-1 Q10, design row 10 (default list).
+VoiceIntake
+OpenSpec
+Parakeet
+Whisper
+sherpa-onnx
+ONNX
+Silero
+Postgres
+PostgreSQL
+Alembic
+SQLAlchemy
+FastAPI
+Docker
+Compose
+Claude
+Anthropic
+Haiku
+Sonnet
+Opus
+LangChain
+LangGraph
+Jaeger
+OpenTelemetry
+TanStack
+Vite
+Tailwind
+uv
+pyright
+ruff
+Semgrep
+gitleaks
+Trivy
+agent harness
+sub-agent
+recorder

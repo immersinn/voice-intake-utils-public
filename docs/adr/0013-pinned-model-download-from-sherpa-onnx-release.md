@@ -1,0 +1,16 @@
+# ADR-0013: Pinned model download from the sherpa-onnx release, verified by sha256
+
+- Status: Superseded by [ADR-0022](0022-adopt-fluid-speech-pro.md) (2026-12-13): the runtime download is gone, the model ships in the worker image · Supersedes: — · Change: add-voiceintake-initial-scope · Round: — (task 6.2; refines ADR-0006)
+- Context: ADR-0006 says the model downloads once into the `model-cache` volume "with a checksum" but not from where or how a bad or half-finished download is handled. The worker is a non-root container, the model is large (about 490 MB archive) and the audio must never leave the host, so only the model comes in from outside.
+- Decision: `stt/model_cache.py` pins the URLs and sha256 of two files from the sherpa-onnx `asr-models` GitHub release (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2` and `silero_vad.onnx`). They are downloaded with httpx (redirects followed, hence `release-assets.githubusercontent.com`) into a temporary directory inside the cache, hashed, the archive unpacked with path checks, then moved into place; the marker file `parakeet-tdt-0.6b-v3-int8/.complete` containing the model sha256 is written last. The cache counts as complete only if the marker matches the pin and the VAD, encoder, decoder, joiner and tokens files exist; the API's `stt_model_cached` reads only that. Any failure raises `model_download_failed`; the worker retries creating the engine every 60 s while jobs wait. Pins are constants in code, not configuration; changing the model means a new pin in a commit. Two models are pinned, selected by `STT_MODEL`: the default multilingual v3 and the English-only `nvidia/parakeet-tdt-0.6b-v2` (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2`, sha256 `6fc4426b…f714`, cache directory `parakeet-tdt-0.6b-v2-int8`), the D4 fallback if v3 mislabels the language (phase-2 review G1). Both hashes match the release's published asset digests.
+- Consequences:
+  - A truncated, tampered or partial download can never be used: the marker is the last write and the hashes are checked before unpacking.
+  - First start needs outbound HTTPS to github.com and release-assets.githubusercontent.com; afterwards the worker is fully offline. The Compose volume must be writable by `vi` (Dockerfile creates `/app/model-cache`).
+  - Upgrading the model or the release asset requires updating the pins and the `stt-real` CI cache key (which embeds the model sha256).
+  - The model is not checked against NVIDIA's own signed artefacts; trust rests on the pinned hash taken from the release.
+- Alternatives considered:
+  - Bake the model into the image: 1+ GB per rebuild, and the image would hold weights licensed separately (CC-BY-4.0 attribution).
+  - Download from Hugging Face at runtime: needs a library and possibly a token, and sherpa-onnx ships the ready-made ONNX bundle on its release page.
+  - Trust the download without a hash, or hash after unpacking: a bad archive could be partly extracted into the live cache.
+
+Superseded (2026-12-13): [ADR-0022](0022-adopt-fluid-speech-pro.md) removes the runtime download and the `model-cache` volume; the model is fetched at image build time and checked against pinned sizes and sha256 in `deploy/model-pins.json`. Only the Silero VAD pin lives on, in `compare/vad_pin.py`, for the comparison tool.

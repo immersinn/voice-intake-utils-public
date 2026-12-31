@@ -1,0 +1,53 @@
+{
+  "_comment": "Three more synthetic notes for the re-transcription walkthrough (ui/e2e/walkthrough/09-retranscription.spec.ts). build.py writes their audio to device-retranscribe/, not device/, and the spec seeds them after the first walkthrough specs, so the counts those specs check stay as notes.json says. The text is invented.",
+  "notes": [
+    {
+      "file": "Retake/261110_0800.wav",
+      "duration_s": 9.3,
+      "tone_period": 84,
+      "step": "re-transcription: accepted before the model switch, so the new suggestion is flagged already reviewed",
+      "text": [
+        "On the ferry this morning a gull followed us across the whole bay.",
+        "I kept thinking about how little I plan these crossings."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.91,
+        "alternatives": [{ "category": "Article", "confidence": 0.15 }],
+        "rationale": "A personal reflection on a morning crossing."
+      }
+    },
+    {
+      "file": "Retake/261110_1245.wav",
+      "duration_s": 11.7,
+      "tone_period": 88,
+      "step": "re-transcription: still pending when the model switches, replaced by one new suggestion",
+      "text": [
+        "An article could explain how a small team keeps a changelog honest.",
+        "Start with the habit of writing the entry before the change merges."
+      ],
+      "classification": {
+        "best": "Article",
+        "confidence": 0.9,
+        "alternatives": [{ "category": "Journal", "confidence": 0.1 }],
+        "rationale": "An outline for a written piece about changelogs."
+      }
+    },
+    {
+      "file": "Retake/261110_1710.wav",
+      "duration_s": 7.4,
+      "tone_period": 92,
+      "step": "re-transcription: a second pending note, to see each note listed once",
+      "text": [
+        "The intake tool should tell me which model made each transcript.",
+        "That would make a later switch much easier to follow."
+      ],
+      "classification": {
+        "best": "VoiceIntake",
+        "confidence": 0.92,
+        "alternatives": [{ "category": "Article", "confidence": 0.12 }],
+        "rationale": "A feature idea for the intake tool itself."
+      }
+    }
+  ]
+}

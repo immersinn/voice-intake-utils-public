@@ -1,0 +1,261 @@
+# VoiceIntake stack. Run from the repo root: docker compose -f deploy/compose.yaml <cmd>
+# Relative paths resolve against this file's directory (deploy/), hence the `..`.
+# Profiles: `tools` (cli one-shot), `tracing` (jaeger), `compare` (model comparison one-shot, its own image, no secrets). All published ports bind 127.0.0.1.
+#
+# Throwaway stacks (deploy/throwaway-stack.sh) reuse this file with `-p <project>` and these variables; every default
+# below is the live stack's value, so with none of them set the rendering is the one the live stack runs:
+#   VI_DATA_ROOT       host folder holding raw-data/, transcriptions/ and logs/ (default `..`, the repo root)
+#   VI_ENV_FILE        env file the Python services load (default `../.env`)
+#   VI_IMAGE_PY, VI_IMAGE_WORKER, VI_IMAGE_UI, VI_IMAGE_COMPARE   image tags (defaults vi-py, vi-worker, vi-ui, vi-compare),
+#                      so a throwaway build never retags the live images
+#   VI_COMPARISONS_ROOT  host folder of comparisons/, read-write in `compare` and `cli` (default $VI_DATA_ROOT/comparisons)
+#   VI_COMPARE_CACHE   comparison model cache: the named volume `compare-model-cache` (default) or an absolute host directory
+#   VI_PORT_POSTGRES 5432, VI_PORT_API 8000, VI_PORT_UI 8080, VI_PORT_OTLP 4318, VI_PORT_OTEL_HEALTH 13133,
+#   VI_PORT_JAEGER 16686   published host ports (127.0.0.1)
+# The project name stays `voiceintake`; a throwaway stack overrides it with `-p`, which gives it its own volumes.
+name: voiceintake
+
+x-py: &py
+  image: ${VI_IMAGE_PY:-vi-py}
+  build:
+    context: ..
+    dockerfile: deploy/py.Dockerfile
+    args:
+      HOST_UID: ${HOST_UID:-1000}
+      HOST_GID: ${HOST_GID:-1000}
+      # A new value rebuilds the OS-upgrade layer; throwaway stacks pass a fresh one (round 5 F5)
+      OS_REFRESH: ${VI_OS_REFRESH:-none}
+  env_file: ${VI_ENV_FILE:-../.env}
+  # F6: no capabilities, no privilege gain. The cli's vfat rename/move on the recorder needs none (it runs as the host uid).
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &py-env
+    # Container-side overrides: the .env values are host-oriented.
+    POSTGRES_HOST: postgres
+    # The bind mounts below are fixed at the repo's raw-data/, transcriptions/ and logs/, so the
+    # in-container paths are fixed too; the .env path keys apply to host-run commands only.
+    RAW_DATA_DIR: /app/raw-data
+    TRANSCRIPTS_DIR: /app/transcriptions
+    LOGS_DIR: /app/logs
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://otel-collector:4318}
+    # Off whatever .env says: LangSmith tracing and its model gateway would send prompts with transcript text (the gateway
+    # also the Anthropic key) to a third party. langsmith reads TRACING_V2 first; langchain-core refuses every model call
+    # while one of the two old LANGCHAIN_ switches is set. OpenTelemetry and Jaeger use none of them.
+    LANGSMITH_TRACING_V2: "false"
+    LANGCHAIN_TRACING: "false"
+    LANGCHAIN_HANDLER: ""
+    LANGSMITH_GATEWAY: "false"
+
+services:
+  postgres:
+    image: postgres:18
+    # F6: the entrypoint chowns PGDATA and drops to the postgres user, so it keeps only the caps that needs.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-voiceintake}
+      POSTGRES_DB: ${POSTGRES_DB:-voiceintake}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      TZ: ${TZ:-UTC}
+    volumes:
+      # PostgreSQL 18 images keep PGDATA in a versioned subdirectory of /var/lib/postgresql.
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${VI_PORT_POSTGRES:-5432}:5432"
+    healthcheck:
+      # -h 127.0.0.1: probe TCP, not the Unix socket, so the image's temporary init-time server (socket only) cannot
+      # mark the container healthy before the real server accepts connections from other containers.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  migrate:
+    <<: *py
+    command: ["python", "-m", "voiceintake.db.migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *py
+    command: ["uvicorn", "voiceintake.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${VI_PORT_API:-8000}:8000"
+    volumes:
+      - ${VI_DATA_ROOT:-..}/raw-data:/app/raw-data:ro
+      - ${VI_DATA_ROOT:-..}/transcriptions:/app/transcriptions:ro
+      - ${VI_DATA_ROOT:-..}/logs:/app/logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
+  worker:
+    <<: *py
+    # The speech model is baked into this image (target `worker`, /opt/models/fluid-speech-pro): no model volume.
+    image: ${VI_IMAGE_WORKER:-vi-worker}
+    build:
+      context: ..
+      dockerfile: deploy/py.Dockerfile
+      target: worker
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
+        OS_REFRESH: ${VI_OS_REFRESH:-none}
+    command: ["python", "-m", "voiceintake.worker"]
+    volumes:
+      - ${VI_DATA_ROOT:-..}/raw-data:/app/raw-data:ro
+      - ${VI_DATA_ROOT:-..}/transcriptions:/app/transcriptions
+      - ${VI_DATA_ROOT:-..}/logs:/app/logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      # The worker touches /tmp/vi-worker-alive every few seconds; unhealthy when older than 60 s or missing.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,sys,time; sys.exit(0 if time.time() - os.stat('/tmp/vi-worker-alive').st_mtime < 60 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  ui:
+    image: ${VI_IMAGE_UI:-vi-ui}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    build:
+      context: ..
+      dockerfile: deploy/ui.Dockerfile
+      args:
+        OS_REFRESH: ${VI_OS_REFRESH:-none}
+    ports:
+      - "127.0.0.1:${VI_PORT_UI:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    environment:
+      OTEL_FILE_ROTATE_MB: ${OTEL_FILE_ROTATE_MB:-50}
+      OTEL_FILE_KEEP: ${OTEL_FILE_KEEP:-10}
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ${VI_DATA_ROOT:-..}/logs/otel:/logs/otel
+    ports:
+      - "127.0.0.1:${VI_PORT_OTLP:-4318}:4318"
+      - "127.0.0.1:${VI_PORT_OTEL_HEALTH:-13133}:13133"
+    # The image has no shell, so no in-container healthcheck; the smoke test probes :13133 from the host.
+    restart: unless-stopped
+
+  cli:
+    <<: *py
+    profiles: ["tools"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    # Usage: docker compose -f deploy/compose.yaml --env-file .env run --rm cli vi transfer --device "<mount>"
+    command: ["vi", "--help"]
+    volumes:
+      # Long syntax: DEVICE_MOUNT_ROOT may contain spaces. rslave sees mounts made after the container starts.
+      - type: bind
+        source: ${DEVICE_MOUNT_ROOT:-/run/media/immersinn}
+        target: ${DEVICE_MOUNT_ROOT:-/run/media/immersinn}
+        bind:
+          propagation: rslave
+      - ${VI_DATA_ROOT:-..}/raw-data:/app/raw-data
+      - ${VI_DATA_ROOT:-..}/transcriptions:/app/transcriptions
+      - ${VI_DATA_ROOT:-..}/logs:/app/logs
+      - ${VI_COMPARISONS_ROOT:-${VI_DATA_ROOT:-..}/comparisons}:/app/comparisons
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Model comparison (change compare-transcription-models). One-shot, its own image (torch and friends), no env_file and no
+  # secrets: it reads recordings and transcripts read-only and writes only comparisons/ and its model cache.
+  # Usage: make compare ARGS="..." (docker compose --profile compare run --rm compare ...).
+  compare:
+    image: ${VI_IMAGE_COMPARE:-vi-compare}
+    profiles: ["compare"]
+    build:
+      context: ..
+      dockerfile: deploy/compare.Dockerfile
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
+        # The run manifest records the tool's commit; the image has no .git (`make compare` exports it).
+        GIT_COMMIT: ${VI_GIT_COMMIT:-unknown}
+        OS_REFRESH: ${VI_OS_REFRESH:-none}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Cleared by `make compare` for fetch-models only (HF_HUB_OFFLINE=0); every other run is offline.
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      COMPARE_THREADS: "${COMPARE_THREADS:-12}"
+      STT_CHUNK_MAX_S: "${STT_CHUNK_MAX_S:-30}"
+      RAW_DATA_DIR: /app/raw-data
+      TRANSCRIPTS_DIR: /app/transcriptions
+      # The writable locations (design D4, ready for a read-only root): /tmp (tmpfs) and the cache volume.
+      HF_HOME: /app/compare-model-cache
+      TORCH_HOME: /app/compare-model-cache/torch
+      XDG_CACHE_HOME: /app/compare-model-cache/xdg
+      HOME: /tmp
+    volumes:
+      - ${VI_DATA_ROOT:-..}/raw-data:/app/raw-data:ro
+      - ${VI_DATA_ROOT:-..}/transcriptions:/app/transcriptions:ro
+      - ${VI_COMPARISONS_ROOT:-${VI_DATA_ROOT:-..}/comparisons}:/app/comparisons
+      - ${VI_COMPARE_CACHE:-compare-model-cache}:/app/compare-model-cache
+    tmpfs:
+      - /tmp
+    restart: "no"
+
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    profiles: ["tracing"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${VI_PORT_JAEGER:-16686}:16686"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  compare-model-cache:

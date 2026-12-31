@@ -1,0 +1,12 @@
+# Override used only by deploy/throwaway-stack.sh (after deploy/compose.yaml): mounts a fixtures folder read-only at
+# /app/fixtures, where FAKE_FIXTURES=/app/fixtures/fixtures.json points. The script always sets VI_FIXTURES_DIR.
+services:
+  api:
+    volumes:
+      - ${VI_FIXTURES_DIR:?set by deploy/throwaway-stack.sh}:/app/fixtures:ro
+  worker:
+    volumes:
+      - ${VI_FIXTURES_DIR:?set by deploy/throwaway-stack.sh}:/app/fixtures:ro
+  cli:
+    volumes:
+      - ${VI_FIXTURES_DIR:?set by deploy/throwaway-stack.sh}:/app/fixtures:ro

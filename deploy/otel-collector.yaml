@@ -1,0 +1,59 @@
+# Collector config (opentelemetry-collector-contrib). The durable record is the JSONL files under /logs/otel.
+# otlp/jaeger is always in the traces pipeline. Without the `tracing` compose profile the jaeger host does not
+# resolve: that exporter logs a warning per batch and drops (no retry, no queue), while file/traces keeps writing.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  file/traces:
+    path: /logs/otel/traces.jsonl
+    rotation:
+      max_megabytes: ${env:OTEL_FILE_ROTATE_MB}
+      max_backups: ${env:OTEL_FILE_KEEP}
+  file/metrics:
+    path: /logs/otel/metrics.jsonl
+    rotation:
+      max_megabytes: ${env:OTEL_FILE_ROTATE_MB}
+      max_backups: ${env:OTEL_FILE_KEEP}
+  file/logs:
+    path: /logs/otel/logs.jsonl
+    rotation:
+      max_megabytes: ${env:OTEL_FILE_ROTATE_MB}
+      max_backups: ${env:OTEL_FILE_KEEP}
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+    timeout: 3s
+    retry_on_failure:
+      enabled: false
+    sending_queue:
+      enabled: false
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/traces, otlp/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/metrics]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/logs]

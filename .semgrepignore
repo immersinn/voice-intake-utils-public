@@ -1,0 +1,10 @@
+# Planning, docs and data are not code. Everything else is scanned.
+openspec/
+docs/
+questions/
+plans/
+raw-data/
+transcriptions/
+ui/dist/
+.venv/
+node_modules/

@@ -1,0 +1,53 @@
+# Dependency licence policy for the AGPL-3.0-or-later project (task 10.7, docs/licensing.md).
+# Read by deploy/license-check.py (`make license-check`). Trivy's licence scanner reports each package's declared
+# licence; this file decides which of them may ship (runtime) or may be used (dev tools).
+# Entries are SPDX ids. A compound expression passes when every `AND` operand passes and at least one `OR` operand passes.
+
+# Compatible with AGPL-3.0: runtime dependencies (what ships in the images) must match one of these.
+[runtime]
+allowed = [
+  # permissive
+  "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Apache-2.0", "PSF-2.0", "Zlib", "Unlicense", "0BSD", "CC0-1.0",
+  "BlueOak-1.0.0",  # permissive, OSI approved, no copyleft or patent-retaliation terms that clash with AGPL
+  # weak copyleft (file or library level); compatible with AGPL-3.0 when used unmodified as a library
+  "MPL-2.0", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
+  # strong copyleft that is GPL-3 compatible
+  "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "AGPL-3.0-only", "AGPL-3.0-or-later",
+]
+
+# Dev-only tools (test, lint, build) are not shipped: on top of the runtime list they only need to be usable.
+# Add an id here after reading its terms; anything else fails the check.
+[dev]
+extra_allowed = [
+  "Python-2.0",  # PSF-style, GPL-compatible
+  "CC-BY-4.0",   # data (caniuse-lite) used by the browser-target tooling
+]
+
+# Spellings found in package metadata that Trivy does not map to an SPDX id.
+[aliases]
+"Python Software Foundation License" = "PSF-2.0"
+
+# Explicit entry for a package whose declared licence Trivy cannot classify. `declared` must equal what Trivy
+# reports; `license` is the SPDX id we verified in the package's own LICENSE file. Ecosystem is "python" or "npm".
+# `accepted` (optional) lists ids allowed for that one package only, after a recorded user decision.
+[[exceptions]]
+ecosystem = "python"
+package = "sherpa_onnx"
+declared = "as found in the LICENSE file"
+license = "Apache-2.0"
+reason = "METADATA says 'Apache licensed, as found in the LICENSE file'; the wheel's LICENSE is the Apache License 2.0 text"
+
+[[exceptions]]
+ecosystem = "python"
+package = "my-test-package"
+declared = "UNKNOWN"
+license = "MIT"
+reason = "Not a dependency: egg test data shipped inside setuptools (pkg_resources/tests/data), which torch pulls into the compare extra; setuptools itself is MIT"
+
+[[exceptions]]
+ecosystem = "python"
+package = "regex"
+declared = "Apache-2.0 AND CNRI-Python"
+license = "Apache-2.0 AND CNRI-Python"
+accepted = ["CNRI-Python"]
+reason = """Scoped exception (user, 2026-11-23; compare-transcription-models design row 35). regex is needed by transformers, compare extra only, and ships only in the local, never-distributed vi-compare image. Since design row 44 (user, 2026-11-26) transformers is also in the dev group, so regex is in the dev environment too, which is never distributed either. CNRI-Python is permissive, but the FSF lists it as GPL-incompatible, so it is not in the allowed list: any other package under it still fails."""

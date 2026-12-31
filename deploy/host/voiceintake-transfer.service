@@ -1,0 +1,15 @@
+# Template: deploy/install-host.sh fills in the project dir, mount path and poll interval placeholders.
+# Type=simple on purpose: after the transfer the unit stays active until the mount directory disappears (udisks removes
+# it on unmount), so the .path unit (which re-checks PathExists= whenever this service stops) does not re-fire while the
+# recorder stays plugged in (design D3). The directory exists before the vfat volume is mounted, so the service first
+# waits up to 30 s for REC_FILE; if it never appears it logs and still waits for unplug, exiting 0.
+# Systemd note: "$$" is a literal "$" in unit files, "%%" a literal "%".
+[Unit]
+Description=VoiceIntake: transfer new recordings from the recorder
+Documentation=file://@PROJECT_DIR@/docs/architecture/physical.md
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_DIR@
+Environment="VI_MOUNT=@MOUNT@"
+ExecStart=/bin/bash -c 'tries=$$(( 30 / @POLL_S@ )); [ "$$tries" -ge 1 ] || tries=1; n=0; while [ ! -e "$$VI_MOUNT/REC_FILE" ] && [ -d "$$VI_MOUNT" ] && [ "$$n" -lt "$$tries" ]; do sleep @POLL_S@; n=$$((n + 1)); done; if [ -e "$$VI_MOUNT/REC_FILE" ]; then docker compose -f deploy/compose.yaml --env-file .env run --rm cli vi transfer --device "$$VI_MOUNT" --trigger auto || echo "vi transfer exited with status $$?" >&2; else echo "REC_FILE not found under $$VI_MOUNT after 30 s; not a recorder or mount failed" >&2; fi; while [ -d "$$VI_MOUNT" ]; do sleep @POLL_S@; done'

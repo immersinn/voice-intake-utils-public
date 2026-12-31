@@ -1,0 +1,47 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommitTypeAll(chore)"],
+  "semanticCommitScope": "deps",
+  "schedule": ["before 8am on monday"],
+  "labels": ["dependencies"],
+  "enabledManagers": ["pep621", "npm", "github-actions", "dockerfile", "docker-compose"],
+  "rangeStrategy": "bump",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 8am on monday"]
+  },
+  "packageRules": [
+    {
+      "groupName": "LangChain ecosystem",
+      "matchPackageNames": ["langchain*", "langgraph*"]
+    },
+    {
+      "groupName": "FastAPI core",
+      "matchPackageNames": ["fastapi", "uvicorn*", "pydantic*", "starlette", "sqlalchemy", "alembic", "psycopg*"]
+    },
+    {
+      "groupName": "OpenTelemetry",
+      "matchPackageNames": ["opentelemetry-*"]
+    },
+    {
+      "groupName": "React and UI",
+      "matchPackageNames": ["react*", "@tanstack/*", "tailwindcss", "@tailwindcss/*", "vite", "@vitejs/*"]
+    },
+    {
+      "groupName": "Tooling",
+      "matchPackageNames": [
+        "ruff", "pyright", "pytest*", "diff-cover", "pre-commit",
+        "eslint*", "typescript-eslint", "vitest", "@vitest/*", "@testing-library/*", "typescript"
+      ]
+    },
+    {
+      "matchUpdateTypes": ["patch"],
+      "automerge": true
+    },
+    {
+      "matchUpdateTypes": ["minor"],
+      "matchDepTypes": ["devDependencies", "dev"],
+      "automerge": true
+    }
+  ]
+}

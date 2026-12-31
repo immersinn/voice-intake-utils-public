@@ -1,0 +1,111 @@
+[project]
+name = "voiceintake"
+version = "0.0.1"
+description = "Voice recorder intake: transfer, transcribe and tag recordings"
+license = "AGPL-3.0-or-later"
+classifiers = [
+    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+]
+authors = [
+    { name = "immersinn", email = "immersinn@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "av>=19.0.2",
+    "fastapi>=0.162.5",
+    "httpx>=0.28.1",
+    "langchain>=1",
+    "langchain-anthropic>=1.7.10",
+    "langgraph>=1",
+    "numpy>=2.5.4",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+    "opentelemetry-instrumentation-httpx>=0.66b2",
+    "opentelemetry-instrumentation-langchain>=0.63.0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b2",
+    "opentelemetry-sdk>=1.45.2",
+    "psycopg[binary]>=3.3.9",
+    "pydantic-settings>=2.16.2",
+    "sherpa-onnx>=2.0.1",
+    "sqlalchemy>=2.1",
+    "typer>=0.29.1",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.optional-dependencies]
+# Transcription comparison (change compare-transcription-models, design D4). Not installed in the production images.
+# The libraries that produce transcripts are pinned exactly; rapidfuzz and huggingface-hub do not change a transcript.
+compare = [
+    "torch==2.11.0",
+    "torchaudio==2.11.1",
+    "transformers==5.25.0",
+    "accelerate==1.16.0",
+    "faster-whisper==1.2.1",
+    "ctranslate2==4.9.1",
+    "tokenizers==0.23.3",
+    "rapidfuzz>=3.14.6",
+    "huggingface-hub>=2.4.0",
+]
+
+[project.scripts]
+vi = "voiceintake.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", extra = "compare" }
+torchaudio = { index = "pytorch-cpu", extra = "compare" }
+
+[dependency-groups]
+dev = [
+    "anthropic>=2.8.0",
+    "diff-cover>=11.0.1",
+    "httpx2>=2.16.0",
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "rapidfuzz>=3.14.6",
+    "ruff>=0.17.5",
+    "transformers==5.25.0",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"anthropic".msg = "Reach the model through LangChain (langchain-anthropic) only, never the anthropic SDK directly (ADR-0014)"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "TID251"]
+
+[tool.pyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.14"
+include = ["src", "tests"]
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow and not live and not llm' --strict-markers"
+markers = [
+    "slow: real Parakeet / network-heavy tests, run only by the stt-real CI job (make test-slow)",
+    "live: read-only checks against the running Compose stack and its real data (make test-live); never in CI",
+    "llm: calls the real Claude API and needs ANTHROPIC_API_KEY (pytest -m llm); never in the default run",
+]
+
+[tool.coverage.run]
+source = ["voiceintake"]
+branch = true

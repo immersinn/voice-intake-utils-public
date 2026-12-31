@@ -1,0 +1,47 @@
+# --- secrets ---
+.env
+.env.*
+!.env.example
+
+# --- data directories: git-kept (.gitkeep), contents ignored ---
+raw-data/*
+!raw-data/.gitkeep
+!raw-data/manifest.csv
+!raw-data/manifest.example.csv
+transcriptions/*
+!transcriptions/.gitkeep
+logs/*
+!logs/.gitkeep
+!logs/otel/
+logs/otel/*
+!logs/otel/.gitkeep
+backups/*
+!backups/.gitkeep
+comparisons/*
+!comparisons/.gitkeep
+model-cache/
+.stt-cache/
+
+# --- throwaway Compose stacks (deploy/throwaway-stack.sh): state, data folders, generated .env, shared model cache ---
+.throwaway/
+
+# --- generated ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+*.sql.gz
+*.dump
+ui/node_modules/
+ui/dist/
+ui/coverage/
+ui/test-results/
+ui/playwright-report/
+.DS_Store

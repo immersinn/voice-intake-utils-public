@@ -1,0 +1,6 @@
+# gitleaks over the public snapshot: the default rules and nothing else. The repository's own .gitleaks.toml skips `.env*` and
+# generated folders, which is right for a working tree and wrong for files about to become public.
+title = "VoiceIntake public snapshot"
+
+[extend]
+useDefault = true

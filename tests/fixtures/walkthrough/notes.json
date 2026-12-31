@@ -1,0 +1,232 @@
+{
+  "_comment": "Synthetic notes for the UAT walkthrough (task 10.6). Invented text, no real note content. Lengths, folders and buckets are modelled on the shape of the real recordings. `step` says which walkthrough spec uses the note.",
+  "notes": [
+    {
+      "file": "ThoughtsAndSuch/261102_0815.wav",
+      "duration_s": 14.4,
+      "tone_period": 40,
+      "step": "accept with the transcript-problem flag and a note",
+      "text": [
+        "This morning I walked along the canal before breakfast.",
+        "The air was cold and the water was perfectly still, and I felt calm for the first time this week."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.93,
+        "alternatives": [{ "category": "Article", "confidence": 0.2 }],
+        "rationale": "A personal reflection on how the morning felt."
+      }
+    },
+    {
+      "file": "ThoughtsAndSuch/261102_1930.wav",
+      "duration_s": 75.3,
+      "tone_period": 36,
+      "step": "accept with the keyboard shortcut a",
+      "text": [
+        "Evening notes about the week.",
+        "I finished the shelf in the hallway and it came out straighter than I expected.",
+        "Dinner with the neighbours was loud and good, and I stayed up later than I meant to.",
+        "Tomorrow I want to sleep in and not look at a screen until noon."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.9,
+        "alternatives": [],
+        "rationale": "Personal diary entry about the week and how it felt."
+      }
+    },
+    {
+      "file": "ThoughtsAndSuch/261103_0710.wav",
+      "duration_s": 8.2,
+      "tone_period": 32,
+      "step": "change the category (picker and button) with a note",
+      "text": [
+        "Maybe a short piece about how tidy desks affect small teams, or maybe just a diary line about my own desk."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.55,
+        "alternatives": [{ "category": "Article", "confidence": 0.45 }],
+        "rationale": "Ambiguous between a diary remark and an article idea."
+      }
+    },
+    {
+      "file": "Ideas/261104_1005.wav",
+      "duration_s": 190.2,
+      "tone_period": 44,
+      "step": "category edit flags it; re-tag supersedes it; the new suggestion is bulk accepted",
+      "text": [
+        "Article idea: a practical guide to keeping a small greenhouse running with cheap sensors.",
+        "The outline starts with why temperature swings matter more than average temperature.",
+        "Section two covers three sensor types, what each costs and where to put them.",
+        "Section three is about alerts that are useful instead of noisy, with a few example thresholds.",
+        "The closing section is a checklist a reader can print and tape to the greenhouse door."
+      ],
+      "classification": {
+        "best": "Article",
+        "confidence": 0.91,
+        "alternatives": [{ "category": "Journal", "confidence": 0.1 }],
+        "rationale": "An outline for a written guide."
+      }
+    },
+    {
+      "file": "Ideas/261104_1420.wav",
+      "duration_s": 125.6,
+      "tone_period": 48,
+      "step": "category edit flags it; bulk accept skips it; Re-tag all flagged",
+      "text": [
+        "Another article thought, this one about the history of the humble index card.",
+        "I could open with the librarian who first sorted a catalogue onto cards.",
+        "Then compare it with how people sort ideas on screens today, and where cards still win."
+      ],
+      "classification": {
+        "best": "Article",
+        "confidence": 0.88,
+        "alternatives": [],
+        "rationale": "A topic and an opening for a written piece."
+      }
+    },
+    {
+      "file": "Ideas/261105_0900.wav",
+      "duration_s": 45.1,
+      "tone_period": 52,
+      "step": "low-confidence item flagged by the category edit",
+      "text": [
+        "Something about borrowing less and repairing more.",
+        "I am not sure yet if it is a post or just a list of reminders for myself."
+      ],
+      "classification": {
+        "best": "Article",
+        "confidence": 0.62,
+        "alternatives": [{ "category": "Journal", "confidence": 0.5 }],
+        "rationale": "Possibly an article topic, possibly a personal reminder."
+      }
+    },
+    {
+      "file": "Drafts/261105_1600.wav",
+      "duration_s": 240.7,
+      "tone_period": 56,
+      "step": "bulk accept (cancel, then confirm)",
+      "text": [
+        "Requirement for the intake tool: every recording needs a visible status at all times.",
+        "The status page should show how many recordings are waiting, how many are being worked on and how many failed.",
+        "A failed recording should show its error and a retry button next to it.",
+        "Counts on the cards must always add up to the total number of recordings."
+      ],
+      "classification": {
+        "best": "VoiceIntake",
+        "confidence": 0.94,
+        "alternatives": [],
+        "rationale": "Requirements for the VoiceIntake status page."
+      }
+    },
+    {
+      "file": "Drafts/261106_1100.wav",
+      "duration_s": 310.3,
+      "tone_period": 60,
+      "step": "bulk accept (the original of the near-duplicate pair)",
+      "text": [
+        "The review screen should keep its decision buttons on one row.",
+        "Accept, change and discard belong together, with the category picker between them.",
+        "The transcript problem checkbox should say that it is recorded with whichever action comes next.",
+        "Shortcut keys are welcome as long as typing in the note field never triggers them.",
+        "A bulk accept for high confidence items is fine, but it must ask first."
+      ],
+      "classification": {
+        "best": "VoiceIntake",
+        "confidence": 0.86,
+        "alternatives": [{ "category": "Article", "confidence": 0.1 }],
+        "rationale": "Feature ideas for the VoiceIntake review screen."
+      }
+    },
+    {
+      "file": "Drafts/261106_1130.wav",
+      "duration_s": 62.4,
+      "tone_period": 64,
+      "step": "bulk accept (the near-duplicate: same idea re-recorded shorter)",
+      "text": [
+        "Again, on the review screen: put the decision buttons together on a single row.",
+        "Accept, change and discard side by side, and say what the transcript problem box does.",
+        "No shortcut should fire while typing in the note field."
+      ],
+      "classification": {
+        "best": "VoiceIntake",
+        "confidence": 0.87,
+        "alternatives": [],
+        "rationale": "Feature ideas for the VoiceIntake review screen, close to an earlier note."
+      }
+    },
+    {
+      "file": "Memos/261107_0830.wav",
+      "duration_s": 20.5,
+      "tone_period": 68,
+      "step": "accept a new category (name edited first)",
+      "text": [
+        "Plan for the coming week: Monday groceries, Tuesday the dentist, Thursday call the landlord about the heating.",
+        "Keep Friday free."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.45,
+        "alternatives": [],
+        "proposal": {
+          "name": "Weekly Planning",
+          "kind": "project",
+          "description": "Plans and to-do lists for the coming days or week."
+        },
+        "rationale": "A list of planned tasks that fits no existing category."
+      }
+    },
+    {
+      "file": "Memos/261107_0845.wav",
+      "duration_s": 30.2,
+      "tone_period": 72,
+      "step": "reject a new category and use an existing one",
+      "text": [
+        "The tomatoes by the south wall are finally turning red.",
+        "Two plants split their skins after the rain, and the basil bolted a week ago."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.5,
+        "alternatives": [],
+        "proposal": {
+          "name": "Garden Log",
+          "kind": "journal",
+          "description": "Observations about the plants in the garden."
+        },
+        "rationale": "Garden observations do not match an existing category well."
+      }
+    },
+    {
+      "file": "Memos/261108_1200.wav",
+      "duration_s": 6.1,
+      "tone_period": 76,
+      "step": "discard with the transcript-problem flag and a note; later un-discard",
+      "text": [
+        "Testing, testing, one two three. Is this thing on?"
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.5,
+        "alternatives": [],
+        "rationale": "No usable content."
+      }
+    },
+    {
+      "file": "Memos/261108_1215.wav",
+      "duration_s": 5.2,
+      "tone_period": 80,
+      "step": "discard with the keyboard shortcut d",
+      "text": [
+        "Never mind, ignore this recording, I pressed the button by accident."
+      ],
+      "classification": {
+        "best": "Journal",
+        "confidence": 0.5,
+        "alternatives": [],
+        "rationale": "No usable content."
+      }
+    }
+  ]
+}

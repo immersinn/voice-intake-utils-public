@@ -1,0 +1,16 @@
+# Override used by deploy/fresh-run.sh (through VI_STACK_EXTRA_COMPOSE in deploy/throwaway-stack.sh), after
+# deploy/compose.yaml and deploy/compose.throwaway.yaml: the worker has no route out of the project. It sits only on an
+# `internal` network (no gateway, so no egress and no DNS outside the project) shared with the two services it talks to:
+# postgres (the job queue) and the OTLP collector. The api, ui and cli stay on the default network, which publishes the
+# ports. Proves the "No network for STT" and "Offline from the first start" scenarios against the real model.
+services:
+  worker:
+    networks: [offline]
+  postgres:
+    networks: [default, offline]
+  otel-collector:
+    networks: [default, offline]
+
+networks:
+  offline:
+    internal: true

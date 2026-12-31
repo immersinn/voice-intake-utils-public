@@ -1,0 +1,41 @@
+title = "VoiceIntake gitleaks config"
+
+[extend]
+useDefault = true
+
+# Keep minimal: code is always scanned. Only the example env file (placeholder values)
+# is allowlisted.
+[[allowlists]]
+description = "Placeholder values in the committed example env file"
+paths = ['''(^|/)\.env\.example$''']
+
+# `.env` and `.env.*` are git-ignored everywhere (.gitignore) and are the one sanctioned place for secrets.
+# The `git` scan never sees them; the `dir` scan walks the working tree regardless of .gitignore, so it needs
+# this allowlist or a developer's real .env fails `make secrets`. `.env.example` stays covered above.
+[[allowlists]]
+description = "Git-ignored local env files (the sanctioned home of secrets)"
+paths = ['''(^|/)\.env(\.[^/]+)?$''']
+
+[[allowlists]]
+description = "Generated and third-party trees (not committed; `gitleaks dir` would otherwise walk them)"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.venv/''',
+  '''^ui/dist/''',
+  '''(^|/)coverage/''',
+  '''(^|/)htmlcov/''',
+  '''(^|/)model-cache/''',
+]
+
+# The git-ignored data folders (.gitignore): `gitleaks dir` ignores .gitignore and walks them, so a model field named `key`
+# in comparisons/*/run.json tripped generic-api-key in a main checkout while CI (no such folders) stayed green. This makes the
+# working-tree scan look at what CI looks at. The allowlist applies to the git scan too; only .gitkeep files are tracked in
+# these folders. raw-data/ is left out on purpose: raw-data/manifest.csv is tracked and stays scanned in history and CI.
+[[allowlists]]
+description = "Git-ignored data folders (contents never committed)"
+paths = [
+  '''^transcriptions/''',
+  '''^logs/''',
+  '''^backups/''',
+  '''^comparisons/''',
+]

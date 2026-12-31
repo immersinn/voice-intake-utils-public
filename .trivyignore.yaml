@@ -1,0 +1,66 @@
+# Accepted Trivy findings. Each entry needs a reason (statement) and an expiry of at most 30 days.
+# After expired_at Trivy reports the finding again. Index every entry in security/README.md.
+# The blocking image scan runs with --ignore-unfixed (round 6 Q1 c); entries here are findings that
+# do have a fix upstream but cannot be applied yet, or fs findings on our own lock files.
+#
+# vulnerabilities:
+#   - id: CVE-2025-00000
+#     statement: "Not reachable: <why>. Localhost only, single user is a reason, not an automatic downgrade."
+#     expired_at: 2026-12-12
+#     # paths: ["uv.lock"]       # optional
+#
+# misconfigurations:
+#   - id: AVD-DS-0002
+#     statement: "<why>"
+#     expired_at: 2026-12-12
+
+vulnerabilities:
+  - id: CVE-2026-78661
+    statement: "golang.org/x/net/html DoS inside the caddy binary of caddy:2-alpine. Caddy v2.11.9 (latest release) still bundles x/net v0.60.0, so there is no upgrade available; the UI container only serves static files and proxies /api on 127.0.0.1 and never parses untrusted HTML. Re-check for a new Caddy release at expiry. Renewed 2026-12-13: v2.11.9 is still the latest Caddy release."
+    expired_at: 2027-01-12
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97054
+    statement: "Go stdlib net/http MaxBytesReader on HTTP/1 servers, inside the caddy binary of caddy:2-alpine (built with Go 1.27.3; fixed in 1.27.4). Caddy v2.11.9 (2026-11-05) is the latest release, so there is no upgrade yet. deploy/Caddyfile sets no request_body limit, so Caddy never wraps a body in MaxBytesReader; the port is bound to 127.0.0.1 for a single user. Found 2026-11-19; re-check for a new Caddy release at expiry, together with CVE-2026-78661. Renewed 2026-12-13: v2.11.9 is still the latest Caddy release."
+    expired_at: 2027-01-12
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97050
+    statement: "Go stdlib encoding/json legacy-semantics error construction (CPU/memory DoS on malicious JSON), inside the caddy binary of caddy:2-alpine (built with Go 1.27.3; fixed in 1.27.5). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. Caddy decodes JSON only for its own configuration (the shipped Caddyfile, and the admin endpoint on localhost:2019 inside the container, not published); reverse_proxy passes /api bodies through without decoding them, and the port is bound to 127.0.0.1 for a single user. Found 2026-12-18 by CI on PR 52; re-check for a new Caddy release at expiry, together with the entries above."
+    expired_at: 2027-01-12
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-116591
+    statement: "github.com/klauspost/compress zstd decoder DoS on crafted input, inside the caddy binary of caddy:2-alpine (bundles v1.20.1; fixed in 1.20.2). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. deploy/Caddyfile only compresses responses (encode gzip) and never decodes zstd input; the port is bound to 127.0.0.1 for a single user. Found 2026-12-11; re-check for a new Caddy release at expiry, together with the two entries above."
+    expired_at: 2027-01-10
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97044
+    statement: "IDNA conversion of a long, invalid hostname costs CPU (no label-length limit). deploy/Caddyfile only compares the Host header with two fixed names (127.0.0.1, localhost) and proxies to the fixed name `api`; the port is bound to 127.0.0.1, so only a local process can send a hostname, and the worst case is a slow UI container. Inside the caddy binary of caddy:2-alpine (Go 1.27.3, golang.org/x/net v0.60.0; fixed in Go 1.27.5 and x/net 0.64.0). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. Found 2026-12-16 by the PR 52 image scan; re-check for a new Caddy release at expiry, together with the entries above."
+    expired_at: 2027-01-15
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97047
+    statement: "A malicious backend returning very many trailers makes ReverseProxy spend excessive resources. The only backend is our own API (`reverse_proxy api:8000`, uvicorn), which sends no trailers. Inside the caddy binary of caddy:2-alpine (Go 1.27.3, golang.org/x/net v0.60.0; fixed in Go 1.27.5 and x/net 0.64.0). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. Found 2026-12-16 by the PR 52 image scan; re-check for a new Caddy release at expiry, together with the entries above."
+    expired_at: 2027-01-15
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97048
+    statement: "A crafted Content-Type or Content-Disposition header (RFC 2231 continuations) makes form parsing, mime/multipart or ReverseProxy allocate excessively. deploy/Caddyfile parses no forms or multipart bodies (file_server and reverse_proxy only), and backend responses come from our own API; request headers come only from local clients on 127.0.0.1. Inside the caddy binary of caddy:2-alpine (Go 1.27.3, golang.org/x/net v0.60.0; fixed in Go 1.27.5 and x/net 0.64.0). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. Found 2026-12-16 by the PR 52 image scan; re-check for a new Caddy release at expiry, together with the entries above."
+    expired_at: 2027-01-15
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97049
+    statement: "A long Content-Disposition header is kept whole in memory while parsing a multipart body. Caddy never parses a multipart body in our config (no forms, no uploads; the API has no upload endpoint either), and the port is bound to 127.0.0.1. Inside the caddy binary of caddy:2-alpine (Go 1.27.3, golang.org/x/net v0.60.0; fixed in Go 1.27.5 and x/net 0.64.0). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. Found 2026-12-16 by the PR 52 image scan; re-check for a new Caddy release at expiry, together with the entries above."
+    expired_at: 2027-01-15
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-97053
+    statement: "A net/http client that uses an https:// proxy can send a later HTTPS request to the proxy. Caddy's only outgoing client is reverse_proxy to http://api:8000 on the Compose network, and the ui container sets no proxy (no HTTPS_PROXY or HTTP_PROXY). Inside the caddy binary of caddy:2-alpine (Go 1.27.3, golang.org/x/net v0.60.0; fixed in Go 1.27.5 and x/net 0.64.0). Caddy v2.11.9 (2026-11-05) is still the latest release, so there is no upgrade. Found 2026-12-16 by the PR 52 image scan; re-check for a new Caddy release at expiry, together with the entries above."
+    expired_at: 2027-01-15
+    paths: ["usr/bin/caddy"]
+  - id: CVE-2026-120506
+    statement: "Out-of-bounds write when nested arrays are serialised. orjson 3.13.0 is the latest release and has no fix. The app never calls orjson: it comes with langsmith, which uses it to send traces (tracing is forced off in the containers: LANGSMITH_TRACING_V2 in deploy/compose.yaml), and langgraph-sdk, the client for a remote LangGraph server, which the app does not use. The API answers through pydantic, not ORJSONResponse. Found 2026-12-30; re-check for a new orjson release at expiry."
+    expired_at: 2027-01-28
+    paths: ["uv.lock"]
+  - id: CVE-2026-111182
+    statement: "orjson.loads can assign a value to the wrong key on a crafted hash collision. orjson 3.13.0 is the latest release and has no fix. The app never calls orjson: it comes with langsmith, which uses it to send traces (tracing is forced off in the containers: LANGSMITH_TRACING_V2 in deploy/compose.yaml), and langgraph-sdk, the client for a remote LangGraph server, which the app does not use. The API answers through pydantic, not ORJSONResponse. Found 2026-12-30; re-check for a new orjson release at expiry."
+    expired_at: 2027-01-28
+    paths: ["uv.lock"]
+  - id: CVE-2026-111186
+    statement: "Heap overflow when a crafted list of strings and numbers is serialised. orjson 3.13.0 is the latest release and has no fix. The app never calls orjson: it comes with langsmith, which uses it to send traces (tracing is forced off in the containers: LANGSMITH_TRACING_V2 in deploy/compose.yaml), and langgraph-sdk, the client for a remote LangGraph server, which the app does not use. The API answers through pydantic, not ORJSONResponse. Found 2026-12-30; re-check for a new orjson release at expiry."
+    expired_at: 2027-01-28
+    paths: ["uv.lock"]
+misconfigurations: []

@@ -1,0 +1,55 @@
+{
+  "name": "VoiceIntake",
+  "build": { "dockerfile": "Dockerfile" },
+
+  // Mount the workspace at its host path so `docker run -v "$(PWD):/repo"` and
+  // Compose bind mounts resolve correctly against the host daemon
+  // (docker-outside-of-docker).
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
+
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "26" },
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+
+  "remoteUser": "vscode",
+
+  "containerEnv": {
+    "TZ": "${localEnv:TZ}",
+    "UV_LINK_MODE": "copy"
+  },
+
+  // Named volumes for package caches.
+  // NOTE: the recorder's mount (/run/media/<user>/... on the host) is deliberately
+  // NOT bound here. Transfers run through `docker compose run cli`, which is
+  // already designed for that.
+  "mounts": [
+    "source=voiceintake-uv-cache,target=/home/vscode/.cache/uv,type=volume",
+    "source=voiceintake-npm-cache,target=/home/vscode/.npm,type=volume"
+  ],
+
+  "postCreateCommand": "uv sync && (cd ui && npm ci) && make hooks",
+
+  "forwardPorts": [5173, 8000, 8080, 16686],
+  "portsAttributes": {
+    "5173": { "label": "Vite dev" },
+    "8000": { "label": "API" },
+    "8080": { "label": "UI" },
+    "16686": { "label": "Jaeger" }
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "ms-pyright.pyright",
+        "dbaeumer.vscode-eslint",
+        "bradlc.vscode-tailwindcss",
+        "ms-azuretools.vscode-docker"
+      ]
+    }
+  }
+}
