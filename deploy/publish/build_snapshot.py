@@ -3,11 +3,11 @@
 """Build the public snapshot of one commit: the files deploy/publish/manifest.txt selects, checked for unsafe content.
 
 Everything is read from the commit, never from the working tree. The build fails, listing every problem as
-`path: rule` and leaving no output folder, when a pattern matches nothing or a selected file is a symlink, submodule or
-`.env` file, is binary or not UTF-8, is over 1 MiB, holds a real user's home path or an unknown email address, or
-links to a file that is not published (in archived changes such links are only listed). The matched text is never
-printed: run logs are kept. Secrets are gitleaks' job, on the finished folder (`make public-snapshot` and
-publish-public.yml run it).
+`path: rule` and leaving no output folder, when a pattern not marked `?` matches nothing or a selected file has a line
+break in its name, is a symlink, submodule or `.env` file, is binary or not UTF-8, is over 1 MiB, holds a real user's
+home path or an unknown email address, or links to a file that is not published (in archived changes such links are
+only listed). The matched text is never printed: run logs are kept. Secrets are gitleaks' job, on the finished folder
+(check-snapshot.sh).
 
 Writes OUT/tree/ (the snapshot, plus the marker file .public-snapshot),
 OUT/file-list.txt and OUT/not-published.txt. OUT must not exist yet.
@@ -36,6 +36,7 @@ HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]*(.*)$", re.MULTILINE)
 UNDERLINED_UAT = re.compile(r"^ {0,3}UAT\b.*(?:\n[ \t]*\S.*)*?\n {0,3}(?:=+|-+)[ \t\r]*$", re.MULTILINE | re.IGNORECASE)
 UAT_TEMPLATES = ".claude/"
 ARCHIVE = "openspec/changes/archive/"
+MARKDOWN = (".md", ".markdown", ".mdown", ".mkd")  # compared in lower case
 
 # Invented users in tests and examples, and the dev container's user.
 PLACEHOLDER_USERS = {"vscode", "user", "u", "elsewhere"}
@@ -82,9 +83,13 @@ def select(manifest: str, paths: list[str]) -> tuple[list[str], list[str]]:
     excluded: set[str] = set()
     problems: list[str] = []
     for line in lines:
-        rule = to_regex(line.removeprefix("!"))
+        if line.startswith("?!"):
+            problems.append(f"{MANIFEST}: an exclude cannot be optional: {line}")
+            continue
+        optional = line.startswith("?")
+        rule = to_regex(line[1:] if line[0] in "?!" else line)
         hits = {p for p in paths if rule.fullmatch(p)}
-        if not hits:
+        if not hits and not optional:
             problems.append(f"{MANIFEST}: pattern matches no file: {line}")
         (excluded if line.startswith("!") else included).update(hits)
     return sorted(included - excluded), problems
@@ -112,7 +117,8 @@ def is_uat(text: str) -> bool:
 
 
 def link_targets(text: str) -> list[str]:
-    """Link targets as Markdown reads them: in angle brackets, or up to a space or unbalanced `)`; escapes resolved."""
+    """Link targets as Markdown reads them: in angle brackets, or up to a space or unbalanced `)`. Escapes are resolved,
+    fragment and query left out."""
     found: list[str] = []
     for m in LINK_START.finditer(text):
         start = end = m.end()
@@ -129,7 +135,7 @@ def link_targets(text: str) -> list[str]:
                     break
                 end += 1
             target = text[start:end]
-        found.append(unquote(html.unescape(ESCAPED.sub(r"\1", target)).split("#")[0]))
+        found.append(unquote(html.unescape(ESCAPED.sub(r"\1", target)).split("#")[0].split("?")[0]))
     return found
 
 
@@ -173,6 +179,9 @@ def build(repo: Path, commit: str, out: Path) -> tuple[list[str], list[str]]:
     notes: list[str] = []
     contents: dict[str, bytes] = {}
     for path in selected:
+        if not path.isprintable():  # file-list.txt has one name per line, and the second secrets scan goes by it
+            problems.append(f"{path!r}: line break or control character in the name")
+            continue
         mode = entries[path][0]
         if mode not in ("100644", "100755"):
             problems.append(f"{path}: {'symlink' if mode == '120000' else 'submodule'}")
@@ -190,9 +199,10 @@ def build(repo: Path, commit: str, out: Path) -> tuple[list[str], list[str]]:
             problems.append(f"{path}: binary content")
             continue
         problems += [f"{path}: {p}" for p in text_problems(text, allowed)]
-        if path.endswith(".md") and not path.startswith(UAT_TEMPLATES) and is_uat(text):
+        markdown = path.lower().endswith(MARKDOWN)
+        if markdown and not path.startswith(UAT_TEMPLATES) and is_uat(text):
             problems.append(f"{path}: UAT file under a name the manifest does not exclude")
-        if path.endswith(".md"):
+        if markdown:
             links = [f"{path}: links to unpublished {t}" for t in unpublished_links(path, text, set(paths), published)]
             (notes if path.startswith(ARCHIVE) else problems).extend(links)
     if problems:

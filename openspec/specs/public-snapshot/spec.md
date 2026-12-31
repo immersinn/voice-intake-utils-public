@@ -29,6 +29,10 @@ commit, never from the working tree. The recordings, `raw-data/manifest.csv`, UA
 - **WHEN** an include or an exclude pattern matches no file of the commit, for example after a rename
 - **THEN** the build fails and names the pattern
 
+#### Scenario: No active change
+- **WHEN** every change is archived, so the includes marked `?` for active changes match nothing
+- **THEN** the build succeeds; an exclude marked `?` still fails it
+
 #### Scenario: Real manifest protects the private files
 - **WHEN** the snapshot is built from this repository
 - **THEN** it holds no `*.mp3`, no `raw-data/manifest.csv` and nothing from a `questions/` or `reviews/` folder, and it holds every file in `.github/workflows/`
@@ -46,6 +50,10 @@ address other than a no-reply address, an example domain or the address in `NOTI
 - **WHEN** a selected path is a symlink to `../.env`
 - **THEN** the build fails with a symlink finding and the target is not read
 
+#### Scenario: Line break in a file name
+- **WHEN** a selected file's name holds a line break or another control character
+- **THEN** the build fails, so that no file can hide from the secrets scan that reads the file list line by line
+
 #### Scenario: Home paths
 - **WHEN** a selected file holds a Linux, macOS or Windows home path of a real user
 - **THEN** the build fails; the placeholders used in tests and the dev container's `vscode` user are accepted
@@ -57,6 +65,10 @@ address other than a no-reply address, an example domain or the address in `NOTI
 #### Scenario: Secret
 - **WHEN** gitleaks, with its default rules and none of the repository's exceptions, finds a credential in the snapshot folder
 - **THEN** the run stops before anything is pushed
+
+#### Scenario: Secret in a file the scanner skips by name
+- **WHEN** a selected `package-lock.json`, SVG or scanner config holds a credential
+- **THEN** the run stops too, and names the file and the rule without the matched text
 
 #### Scenario: Several problems
 - **WHEN** three files each break a rule

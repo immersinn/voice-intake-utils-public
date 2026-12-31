@@ -52,7 +52,7 @@ Expect a summary like `registered=11 skipped=0 transcripts_imported=1`. Then:
 - The Status page (<http://127.0.0.1:8080/>) shows 11 rows, transfer state `not_on_recorder`, stage `transferred`, and the
   `transferred` count card at 11. Each row has a working audio link and a detail link.
 - Running the backfill a second time registers nothing (`registered=0 skipped=11`) and renames nothing.
-- `git status` now shows `raw-data/manifest.csv` as untracked or modified. It is tracked on purpose (the off-database copy of the ID to original-name mapping, ADR-0003) and lists original file names only; commit it with `git add raw-data/manifest.csv` (for example as `chore(data): manifest after transfer`). The audio next to it stays ignored.
+- `git status` now shows `raw-data/manifest.csv` as untracked or modified. The project's private repository tracks it on purpose (the off-database copy of the ID to original-name mapping, ADR-0003) and commits it with `git add raw-data/manifest.csv` (for example as `chore(data): manifest after transfer`). It lists the original file names of your recordings, so don't commit it to a public repository. The audio next to it stays ignored.
 
 ```bash
 docker compose -f deploy/compose.yaml --env-file .env run --rm cli vi status

@@ -111,6 +111,27 @@ def test_a_pattern_without_a_match_fails(repo: Repo, out: Path, stale: str):
     assert refused(repo, out) == [f"{MANIFEST}: pattern matches no file: {stale}"]
 
 
+def test_an_include_marked_optional_may_match_nothing_but_an_exclude_may_not(repo: Repo, out: Path):
+    repo.write("docs/a.md", "x")
+    repo.write("plans/p.md", "x")
+    repo.commit("docs/**", "?plans/*.md", "?gone/*/design.md")
+    assert repo.build(out).returncode == 0
+    assert files(out) == ["docs/a.md", "plans/p.md"]
+    repo.commit("docs/**", "?!docs/a.md")
+    assert refused(repo, out.with_name("again")) == [f"{MANIFEST}: an exclude cannot be optional: ?!docs/a.md"]
+
+
+@pytest.mark.parametrize("name", ["a.MD", "a.Md", "a.markdown"])
+def test_markdown_is_recognised_whatever_its_suffix(repo: Repo, out: Path, name: str):
+    repo.write("plans/p.md", "x")
+    repo.write(f"docs/{name}", "# UAT: milestone 1\n\n[p](../plans/p.md)\n")
+    repo.commit("docs/**")
+    assert refused(repo, out) == [
+        f"docs/{name}: UAT file under a name the manifest does not exclude",
+        f"docs/{name}: links to unpublished plans/p.md",
+    ]
+
+
 def test_a_symlink_is_refused_and_not_followed(repo: Repo, out: Path):
     repo.write("docs/a.md", "x")
     (repo.path / "docs/env").symlink_to("../.env")
@@ -144,6 +165,16 @@ def test_a_snapshot_is_not_published_again(repo: Repo, out: Path):
     repo.write(".public-snapshot", "x")
     repo.commit("NOTICE")
     assert refused(repo, out) == [".public-snapshot: in the commit; this is a snapshot already"]
+
+
+@pytest.mark.parametrize("char", ["\n", "\r", "\t", "\u2028"])
+def test_a_line_break_in_a_name_is_refused(repo: Repo, out: Path, char: str):
+    """It would hide the file from the scan that goes by file-list.txt, beside files named like its two halves."""
+    for name in ("ui/a", "ui/package-lock.json", f"ui/a{char}ui/package-lock.json"):
+        repo.write(name, "x")
+    repo.commit("ui/**")
+    name = f"ui/a{char}ui/package-lock.json"
+    assert refused(repo, out) == [f"{name!r}: line break or control character in the name"]
 
 
 def test_env_files_other_than_the_example_are_refused(repo: Repo, out: Path):
@@ -186,7 +217,14 @@ def test_placeholders_and_known_addresses_pass(repo: Repo, out: Path):
 
 
 @pytest.mark.parametrize(
-    "link", ["[p](../plans/p.md)", "[p](<../plans/p.md#top>)", "[p](../plans)", "[p]: ../plans/p.md"]
+    "link",
+    [
+        "[p](../plans/p.md)",
+        "[p](<../plans/p.md#top>)",
+        "[p](../plans)",
+        "[p]: ../plans/p.md",
+        "[p](../plans/p.md?raw=true#x)",
+    ],
 )
 def test_a_link_to_an_unpublished_file_is_refused(repo: Repo, out: Path, link: str):
     repo.write("plans/p.md", "x")
@@ -358,19 +396,36 @@ def test_push_refuses_a_folder_that_is_no_snapshot_and_a_short_sha(public: Publi
     assert public.commits() == 0
 
 
-@pytest.mark.parametrize(("build", "scan", "code"), [(0, 0, 0), (1, 0, 1), (0, 1, 1)])
-def test_check_snapshot_passes_only_when_build_and_scan_do(tmp_path: Path, build: int, scan: int, code: int):
-    """The script with a stand-in builder and gitleaks: either failure is the script's failure."""
+@pytest.mark.parametrize(("build", "scan", "plain", "code"), [(0, 0, 0, 0), (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)])
+def test_check_snapshot_passes_only_when_build_and_scans_do(
+    tmp_path: Path, build: int, scan: int, plain: int, code: int
+):
+    """The script with a stand-in builder and gitleaks: any failure is the script's failure.
+
+    The second scan sees the listed files as 1.txt, 2.txt, ...; its findings are reported under their real names."""
     folder, out, programs = tmp_path / "publish", tmp_path / "out", tmp_path / "bin"
     folder.mkdir()
     programs.mkdir()
     script = folder / "check-snapshot.sh"
     script.write_text((ROOT / "deploy/publish/check-snapshot.sh").read_text())
     (folder / "build_snapshot.py").write_text(
-        f"import pathlib, sys\n(pathlib.Path(sys.argv[1]) / 'tree').mkdir(parents=True)\nsys.exit({build})\n"
+        "import pathlib, sys\n"
+        "out = pathlib.Path(sys.argv[1])\n"
+        "(out / 'tree/ui').mkdir(parents=True)\n"
+        "(out / 'tree/a b.md').write_text('one')\n"
+        "(out / 'tree/ui/package-lock.json').write_text('two')\n"
+        "(out / 'file-list.txt').write_text('a b.md\\nui/package-lock.json\\n')\n"
+        f"sys.exit({build})\n"
     )
     gitleaks = programs / "gitleaks"
-    gitleaks.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/args"\nexit {scan}\n')
+    gitleaks.write_text(
+        "#!/bin/sh\n"
+        "for dir; do :; done\n"
+        f'if [ "$dir" = "{out}/tree" ]; then echo "$@" > "{tmp_path}/args"; exit {scan}; fi\n'
+        f'echo "$@" > "{tmp_path}/plain-args"; cp -R "$dir" "{tmp_path}/plain"\n'
+        """echo '[{"File": "/x/2.txt", "RuleID": "some-rule", "Match": "REDACTED"}]'\n"""
+        f"exit {plain}\n"
+    )
     gitleaks.chmod(0o755)
     done = subprocess.run(  # noqa: S603 -- fixed argv
         ["bash", str(script), str(out), "HEAD"],  # noqa: S607
@@ -381,7 +436,13 @@ def test_check_snapshot_passes_only_when_build_and_scan_do(tmp_path: Path, build
     )
     assert done.returncode == code, done.stderr
     assert (tmp_path / "args").exists() is (build == 0)
-    if build == 0:
-        args = (tmp_path / "args").read_text().split()
-        assert {"--ignore-gitleaks-allow", "--exit-code", f"{folder}/gitleaks.toml", f"{out}/tree"} <= set(args)
-        assert args[args.index("--gitleaks-ignore-path") + 1] == f"{out}/no-ignore-file"
+    assert (tmp_path / "plain-args").exists() is (build == 0 and scan == 0)
+    for name in ("args", "plain-args"):
+        if (tmp_path / name).exists():
+            args = (tmp_path / name).read_text().split()
+            assert {"--ignore-gitleaks-allow", "--redact", "--exit-code", f"{folder}/gitleaks.toml"} <= set(args)
+            assert args[args.index("--gitleaks-ignore-path") + 1] == f"{out}/no-ignore-file"
+    if (tmp_path / "plain").exists():
+        copies = {p.name: p.read_text() for p in (tmp_path / "plain").iterdir()}
+        assert copies == {"1.txt": "one", "2.txt": "two"}
+    assert ("ui/package-lock.json: some-rule" in done.stderr) is (plain == 1)

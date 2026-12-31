@@ -472,6 +472,18 @@ def test_nothing_after_the_jobs_overrides_the_secrets_job(tree: Path, extra: str
     assert load_module().check_publish_workflow(tree) == [f"{SECURITY}: only other jobs may follow the `secrets` job"]
 
 
+@pytest.mark.parametrize("comment", ["# note", "  # note", "\t# note"])
+def test_a_comment_does_not_end_the_compared_job(tree: Path, comment: str):
+    """The comment and its step after it, copied without the step: the step must still count as part of the job."""
+    step = "      - run: 'true'\n"
+    path, copy = tree / SECURITY, tree / "deploy/publish/approved/security-secrets.yml"
+    sub(path, "\n  semgrep:\n", f"{comment}\n{step}\n  semgrep:\n")
+    copy.write_text(copy.read_text() + f"{comment}\n")
+    assert any(p.startswith(f"{SECURITY}: differs from") for p in load_module().check_publish_workflow(tree))
+    copy.write_text(copy.read_text() + step)
+    assert load_module().check_publish_workflow(tree) == []
+
+
 @pytest.mark.parametrize("missing", [PUBLISH, SECURITY, "deploy/publish/approved/publish-public.yml"])
 def test_a_missing_workflow_or_copy_is_reported(tree: Path, missing: str):
     (tree / missing).unlink()

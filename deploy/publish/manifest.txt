@@ -1,7 +1,8 @@
 # What the public snapshot holds (openspec change publish-public-snapshot, design D1; docs/runbook.md, "Public snapshot").
 #
 # One pattern per line: `path` or glob to include, `!` to exclude. `*` stays inside a folder, `**` crosses folders. Excludes
-# win over includes, whatever the order. A file no pattern includes stays private. A pattern that matches nothing fails the build.
+# win over includes, whatever the order. A file no pattern includes stays private. A pattern that matches nothing fails the build,
+# unless it is an include marked `?`: the files of active changes, which are absent while every change is archived.
 # ANYTHING MERGED TO main THAT MATCHES AN INCLUDE BECOMES PUBLIC.
 
 # Code, tests and tooling
@@ -45,17 +46,17 @@ openspec/CLAUDE.md
 openspec/WORKFLOW.md
 openspec/config.yaml
 openspec/specs/**
-openspec/changes/*/.openspec.yaml
+?openspec/changes/*/.openspec.yaml
 openspec/changes/archive/*/.openspec.yaml
-openspec/changes/*/README.md
+?openspec/changes/*/README.md
 openspec/changes/archive/*/README.md
-openspec/changes/*/proposal.md
+?openspec/changes/*/proposal.md
 openspec/changes/archive/*/proposal.md
-openspec/changes/*/design.md
+?openspec/changes/*/design.md
 openspec/changes/archive/*/design.md
-openspec/changes/*/tasks.md
+?openspec/changes/*/tasks.md
 openspec/changes/archive/*/tasks.md
-openspec/changes/*/specs/**
+?openspec/changes/*/specs/**
 openspec/changes/archive/*/specs/**
 # Figures only, no note text (docs/evaluations/ links to it).
 openspec/changes/archive/2026-12-12-compare-transcription-models/results/**

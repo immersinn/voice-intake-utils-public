@@ -185,8 +185,9 @@ SECURITY_WORKFLOW = ".github/workflows/security.yml"
 
 
 def secrets_part(text: str) -> str:
-    """security.yml up to the end of its first job, which must be `secrets`: triggers, defaults and the job itself."""
-    match = re.match(r"(?:.*\n)*?jobs:\n  secrets:\n(?:(?:    .*)?\n)*", text)
+    """security.yml up to the end of its first job, which must be `secrets`: triggers, defaults and the job itself.
+    A comment does not end a job, however little it is indented."""
+    match = re.match(r"(?:.*\n)*?jobs:\n  secrets:\n(?:(?:    .*|[ \t]*#.*)?\n)*", text)
     return match.group(0).rstrip("\n") + "\n" if match else ""
 
 
@@ -203,8 +204,12 @@ def check_publish_workflow(root: Path) -> list[str]:
         if not found or found != read(root, f"{APPROVED}/{name}"):
             problems.append(f"{workflow}: differs from {APPROVED}/{name}; if the edit is right, make it there too")
     # YAML allows these keys after the jobs as well, where the copy would not show them.
-    rest = text[len(parts[SECURITY_WORKFLOW][1]) :]
-    if re.search(r"^[^\s#]", rest, re.MULTILINE) or re.search(r"^  [\"']?secrets[\"']?\s*:", rest, re.MULTILINE):
+    rest = text[len(parts[SECURITY_WORKFLOW][1]) :].lstrip("\n")
+    if (
+        (rest and not re.match(r"  [\w-]+:", rest))
+        or re.search(r"^[^\s#]", rest, re.MULTILINE)
+        or re.search(r"^  [\"']?secrets[\"']?\s*:", rest, re.MULTILINE)
+    ):
         problems.append(f"{SECURITY_WORKFLOW}: only other jobs may follow the `secrets` job")
     return problems
 
